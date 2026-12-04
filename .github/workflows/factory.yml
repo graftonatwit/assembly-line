@@ -1,0 +1,87 @@
+name: Factory
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  run:
+    if: github.event.label.name == 'factory'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      N: ${{ github.event.issue.number }}
+    steps:
+      - name: Only collaborators can trigger
+        run: |
+          perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/${{ github.event.sender.login }}/permission" --jq .permission)
+          case "$perm" in admin|write|maintain) ;; *) echo "untrusted labeler"; exit 1 ;; esac
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install ruff && npm i -g @anthropic-ai/claude-code
+      - run: git config user.name "software-factory" && git config user.email "factory@users.noreply.github.com"
+
+      - name: Spec agent
+        run: |
+          gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
+          claude -p "You are the spec agent. Read issue.md and the repo. Write a short spec: what to change, acceptance criteria, then a final section '## Predicted files' listing one path per bullet. Output only the markdown." \
+            --disallowedTools "Edit,Write,Bash" > spec.md
+          gh issue comment "$N" --body-file spec.md
+
+      - name: Builder agent
+        run: |
+          git checkout -b "factory/issue-$N"
+          claude -p "You are the builder agent. Implement spec.md in this repo, with tests. Run: python -m unittest discover -s tests -t . and ruff check . until both pass. Do not touch .github, factory/, or dependency files." \
+            --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(python -m unittest:*),Bash(ruff check:*)"
+          rm -f issue.md spec.md
+          git add -A && git commit -m "Factory: implement #$N" && git push -u origin "factory/issue-$N"
+          gh pr create --base main --head "factory/issue-$N" --title "Factory: #$N" --body "Closes #$N"
+
+      - name: CI gate
+        run: |
+          gh workflow run ci.yml --ref "factory/issue-$N"
+          sleep 10
+          id=$(gh run list --workflow ci.yml --branch "factory/issue-$N" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run watch "$id" --exit-status && echo "CI=green" >> "$GITHUB_ENV" || echo "CI=red" >> "$GITHUB_ENV"
+
+      - name: Decide reviewers
+        run: echo "ACTION=$(python -m factory.cli ci --ci $CI)" >> "$GITHUB_ENV"
+
+      - name: Reviewer agent
+        if: fromJSON(env.ACTION).kind == 'review'
+        run: |
+          git diff origin/main...HEAD > diff.patch
+          claude -p "You are a code reviewer. Check diff.patch against the issue: gh issue view $N. Reply with a short review, last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
+            --disallowedTools "Edit,Write" --allowedTools "Read,Bash(gh issue view:*)" | tee review.md
+          v=$(tail -n1 review.md | sed 's/VERDICT: //')
+          gh pr comment "factory/issue-$N" --body-file review.md
+          echo "VERDICT=$v" >> "$GITHUB_ENV"
+
+      - name: Approver
+        run: |
+          if [ "$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')" = review ]; then
+            ACTION=$(python -m factory.cli review --ci "$CI" --verdict "$VERDICT")
+          fi
+          kind=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')
+          reason=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
+          if [ "$kind" = merge ]; then
+            gh pr merge "factory/issue-$N" --squash --delete-branch
+          else
+            gh issue edit "$N" --add-label needs-human
+            gh issue comment "$N" --body "Needs human: $reason"
+          fi
