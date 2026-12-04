@@ -1,0 +1,81 @@
+"""Factory policy core: map one stage result to the next action.
+
+Pure: no LLM or GitHub calls. Workflows feed it facts and act on the answer.
+Retry (#7), spec gate (#6) and cost cap (#9) extend this module later.
+"""
+from dataclasses import dataclass, field
+from fnmatch import fnmatch
+
+TIERS = ["low", "medium", "high"]
+REVIEWERS = {"low": 1, "medium": 2, "high": 3}
+
+# Always escalate: the factory must not edit its own guardrails or supply chain.
+FORBIDDEN = [
+    ".github/workflows/*", "*CODEOWNERS", ".env*", "*/.env*", "secrets/*",
+    "*/secrets/*", "requirements*.txt", "pyproject.toml", "package.json",
+    "*.lock", "*-lock.json", "*lock.yaml", "factory/*", "ruff.toml",
+]
+SENSITIVE = ["*auth*", "*migrations*", "*.github/*"]
+
+# ponytail: fixed thresholds, tune after the 10-issue acceptance run (#10).
+LOW_MAX_LINES, LOW_MAX_FILES = 50, 3
+HIGH_MIN_LINES, HIGH_MIN_FILES = 301, 11
+
+
+@dataclass
+class StageResult:
+    stage: str  # "spec" | "ci" | "review"
+    paths: list[str]
+    lines_changed: int = 0
+    coverage_delta: float = 0.0
+    ci_green: bool = False
+    verdicts: list[str] = field(default_factory=list)  # "approve" | "reject"
+    llm_tier: str | None = None  # LLM opinion; can only raise the tier
+
+
+@dataclass
+class Action:
+    kind: str  # "build" | "review" | "merge" | "needs_human"
+    reason: str = ""
+    reviewers: int = 0
+
+
+def _match(path, patterns):
+    return any(fnmatch(path, p) for p in patterns)
+
+
+def risk_tier(r: StageResult) -> str:
+    files = len(r.paths)
+    if (r.lines_changed >= HIGH_MIN_LINES or files >= HIGH_MIN_FILES
+            or any(_match(p, SENSITIVE) for p in r.paths)):
+        tier = "high"
+    elif (r.lines_changed > LOW_MAX_LINES or files > LOW_MAX_FILES
+            or r.coverage_delta < 0):
+        tier = "medium"
+    else:
+        tier = "low"
+    if r.llm_tier in TIERS:
+        tier = max(tier, r.llm_tier, key=TIERS.index)
+    return tier
+
+
+def decide(r: StageResult) -> Action:
+    bad = [p for p in r.paths if _match(p, FORBIDDEN)]
+    if bad:
+        return Action("needs_human", f"forbidden paths touched: {', '.join(bad)}")
+    tier = risk_tier(r)
+    if r.stage == "spec":
+        return Action("build")
+    if r.stage == "ci":
+        if not r.ci_green:
+            return Action("needs_human", "CI failed")
+        return Action("review", reviewers=REVIEWERS[tier])
+    if r.stage == "review":
+        if not r.ci_green:
+            return Action("needs_human", "CI not green at review")
+        if len(r.verdicts) < REVIEWERS[tier] or any(v != "approve" for v in r.verdicts):
+            return Action("needs_human", f"reviews incomplete or rejected: {r.verdicts}")
+        if tier != "low":
+            return Action("needs_human", f"{tier} risk requires human approval")
+        return Action("merge")
+    return Action("needs_human", f"unknown stage: {r.stage}")
