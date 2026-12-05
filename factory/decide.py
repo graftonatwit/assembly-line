@@ -31,11 +31,12 @@ class StageResult:
     ci_green: bool = False
     verdicts: list[str] = field(default_factory=list)  # "approve" | "reject"
     llm_tier: str | None = None  # LLM opinion; can only raise the tier
+    open_questions: bool = False  # spec agent flagged ambiguity
 
 
 @dataclass
 class Action:
-    kind: str  # "build" | "review" | "merge" | "needs_human"
+    kind: str  # "build" | "pause_spec" | "review" | "merge" | "needs_human"
     reason: str = ""
     reviewers: int = 0
 
@@ -65,6 +66,10 @@ def decide(r: StageResult) -> Action:
         return Action("needs_human", f"forbidden paths touched: {', '.join(bad)}")
     tier = risk_tier(r)
     if r.stage == "spec":
+        if r.open_questions:
+            return Action("pause_spec", "spec has open questions")
+        if tier != "low":
+            return Action("pause_spec", f"spec predicts {tier} risk")
         return Action("build")
     if r.stage == "ci":
         if not r.ci_green:

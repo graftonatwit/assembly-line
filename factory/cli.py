@@ -19,6 +19,20 @@ def diff_facts(base):
     return paths, lines
 
 
+def parse_spec(text):
+    """Return (predicted paths, has open questions) from the spec agent's markdown."""
+    paths, open_q, section = [], False, ""
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("## "):
+            section = t[3:].strip().lower()
+        elif section == "predicted files" and t.startswith("- "):
+            paths.append(t[2:].strip().strip("`"))
+        elif section == "open questions" and t and t.strip(".*- ").lower() != "none":
+            open_q = True
+    return paths, open_q
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("stage")
@@ -26,10 +40,16 @@ def main():
     p.add_argument("--ci", choices=["green", "red"], default="red")
     p.add_argument("--verdict", action="append", default=[])
     p.add_argument("--llm-tier")
+    p.add_argument("--spec", help="spec markdown file (spec stage)")
     a = p.parse_args()
-    paths, lines = diff_facts(a.base)
+    open_q = False
+    if a.spec:
+        paths, open_q = parse_spec(open(a.spec).read())
+        lines = 0  # ponytail: predicted size unknown, tier from file count and paths only
+    else:
+        paths, lines = diff_facts(a.base)
     # ponytail: coverage delta not measured yet, always 0.
-    r = StageResult(a.stage, paths, lines, 0.0, a.ci == "green", a.verdict, a.llm_tier)
+    r = StageResult(a.stage, paths, lines, 0.0, a.ci == "green", a.verdict, a.llm_tier, open_q)
     print(json.dumps(decide(r).__dict__))
 
 
