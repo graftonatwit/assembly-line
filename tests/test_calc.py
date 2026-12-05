@@ -1,6 +1,6 @@
 import unittest
 
-from app.calc import add, divide, multiply, round_to, subtract
+from app.calc import add, divide, multiply, power, round_to, subtract
 
 
 class CalcTest(unittest.TestCase):
@@ -23,6 +23,11 @@ class CalcTest(unittest.TestCase):
         self.assertEqual(subtract(5, 3), 2)
         self.assertEqual(subtract(3, 5), -2)
         self.assertEqual(subtract(4, 0), 4)
+
+    def test_power(self):
+        self.assertEqual(power(2, 3), 8)
+        self.assertEqual(power(5, 0), 1)
+        self.assertEqual(power(2, -1), 0.5)
 
     def test_round_to_typical(self):
         self.assertEqual(round_to(3.14159, 2), 3.14)

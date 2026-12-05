@@ -22,6 +22,10 @@ def subtract(a: float, b: float) -> float:
     return a - b
 
 
+def power(a: float, b: float) -> float:
+    return a**b
+
+
 def round_to(x: float, places: int = 0) -> float:
     """Round x to `places` decimal places, ties away from zero.
 
