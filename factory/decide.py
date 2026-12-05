@@ -18,6 +18,7 @@ FORBIDDEN = [
 SENSITIVE = ["*auth*", "*migrations*", "*.github/*"]
 
 # ponytail: fixed thresholds, tune after the 10-issue acceptance run (#10).
+MAX_RETRIES = 2  # CI failures and reviewer rejections share this budget
 LOW_MAX_LINES, LOW_MAX_FILES = 50, 3
 HIGH_MIN_LINES, HIGH_MIN_FILES = 301, 11
 
@@ -32,11 +33,12 @@ class StageResult:
     verdicts: list[str] = field(default_factory=list)  # "approve" | "reject"
     llm_tier: str | None = None  # LLM opinion; can only raise the tier
     open_questions: bool = False  # spec agent flagged ambiguity
+    retries: int = 0  # builder retries already used
 
 
 @dataclass
 class Action:
-    kind: str  # "build" | "pause_spec" | "review" | "merge" | "needs_human"
+    kind: str  # "build" | "pause_spec" | "review" | "retry" | "merge" | "needs_human"
     reason: str = ""
     reviewers: int = 0
 
@@ -60,6 +62,12 @@ def risk_tier(r: StageResult) -> str:
     return tier
 
 
+def _retry_or_escalate(r: StageResult, why: str) -> Action:
+    if r.retries < MAX_RETRIES:
+        return Action("retry", why)
+    return Action("needs_human", f"{why}; retry cap ({MAX_RETRIES}) reached")
+
+
 def decide(r: StageResult) -> Action:
     bad = [p for p in r.paths if _match(p, FORBIDDEN)]
     if bad:
@@ -73,11 +81,13 @@ def decide(r: StageResult) -> Action:
         return Action("build")
     if r.stage == "ci":
         if not r.ci_green:
-            return Action("needs_human", "CI failed")
+            return _retry_or_escalate(r, "CI failed")
         return Action("review", reviewers=REVIEWERS[tier])
     if r.stage == "review":
         if not r.ci_green:
             return Action("needs_human", "CI not green at review")
+        if "reject" in r.verdicts:
+            return _retry_or_escalate(r, "reviewer requested changes")
         if len(r.verdicts) < REVIEWERS[tier] or any(v != "approve" for v in r.verdicts):
             return Action("needs_human", f"reviews incomplete or rejected: {r.verdicts}")
         if tier != "low":

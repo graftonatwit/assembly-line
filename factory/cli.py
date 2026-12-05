@@ -40,6 +40,7 @@ def main():
     p.add_argument("--ci", choices=["green", "red"], default="red")
     p.add_argument("--verdict", action="append", default=[])
     p.add_argument("--llm-tier")
+    p.add_argument("--retries", type=int, default=0)
     p.add_argument("--spec", help="spec markdown file (spec stage)")
     a = p.parse_args()
     open_q = False
@@ -49,7 +50,9 @@ def main():
     else:
         paths, lines = diff_facts(a.base)
     # ponytail: coverage delta not measured yet, always 0.
-    r = StageResult(a.stage, paths, lines, 0.0, a.ci == "green", a.verdict, a.llm_tier, open_q)
+    r = StageResult(
+        a.stage, paths, lines, 0.0, a.ci == "green", a.verdict, a.llm_tier, open_q, a.retries
+    )
     print(json.dumps(decide(r).__dict__))
 
 

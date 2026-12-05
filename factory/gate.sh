@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Gate loop: CI -> reviewer -> approver, with builder retries. Policy lives in factory/decide.py.
+# Needs env: N (issue number), GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, RUNNER_TEMP.
+set -uo pipefail
+B="factory/issue-$N"
+FB="$RUNNER_TEMP/feedback.md"   # last failure output or review, shown to builder and humans
+r=0
+
+field() { python -c "import json,sys;print(json.load(sys.stdin)['$1'])" <<<"$ACTION"; }
+
+escalate() {  # $1 reason; last failure from $FB is attached
+  gh issue edit "$N" --add-label needs-human
+  { echo "Needs human: $1"; if [ -s "$FB" ]; then printf '\n```\n'; tail -n 40 "$FB"; printf '```\n'; fi; } > "$RUNNER_TEMP/esc.md"
+  gh issue comment "$N" --body-file "$RUNNER_TEMP/esc.md"
+}
+
+ci_gate() {
+  sleep 20
+  if gh pr checks "$B" --watch --interval 10; then CI=green; else CI=red; fi
+  : > "$FB"
+  if [ "$CI" = red ]; then
+    id=$(gh run list --branch "$B" --event pull_request --limit 1 --json databaseId --jq '.[0].databaseId')
+    gh run view "$id" --log-failed 2>&1 | tail -n 80 > "$FB"
+  fi
+}
+
+fix() {  # builder retry, feedback in $FB
+  cp "$RUNNER_TEMP/spec.md" spec.md; cp "$FB" feedback.md
+  claude -p "You are the builder agent. Your last attempt on this branch was rejected. Read feedback.md (CI failure output or reviewer comments) and spec.md, then fix the code and tests. Run: python -m unittest discover -s tests -t . and ruff check . until both pass. Do not touch .github, factory/, or dependency files." \
+    --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(python -m unittest:*),Bash(ruff check:*)"
+  rm -f spec.md feedback.md
+  git add -A && git commit -m "Factory: retry $r for #$N" && git push
+}
+
+while true; do
+  ci_gate
+  ACTION=$(python -m factory.cli ci --ci "$CI" --retries "$r"); kind=$(field kind)
+  if [ "$kind" = review ]; then
+    git diff origin/main...HEAD | claude -p "You are a code reviewer. The diff is on stdin. Check it against the issue: gh issue view $N. Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
+      --disallowedTools "Edit,Write" --allowedTools "Bash(gh issue view:*)" > "$FB"
+    gh pr comment "$B" --body-file "$FB"
+    v=$(tail -n1 "$FB" | tr -d '\r' | sed 's/VERDICT: *//')
+    ACTION=$(python -m factory.cli review --ci "$CI" --verdict "$v" --retries "$r"); kind=$(field kind)
+  fi
+  case "$kind" in
+    merge) gh pr merge "$B" --squash --delete-branch; exit $? ;;
+    retry)
+      r=$((r + 1))
+      if ! fix; then escalate "builder retry $r changed nothing or could not push"; exit 0; fi ;;
+    *) escalate "$(field reason)"; exit 0 ;;
+  esac
+done

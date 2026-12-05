@@ -55,10 +55,6 @@ class FlowTest(unittest.TestCase):
     def test_spec_low_goes_to_build(self):
         self.assertEqual(decide(result(stage="spec")).kind, "build")
 
-    def test_ci_red_needs_human(self):
-        a = decide(result(stage="ci", ci_green=False))
-        self.assertEqual(a.kind, "needs_human")
-
     def test_ci_green_reviewer_count_by_tier(self):
         for lines, n in [(10, 1), (100, 2), (500, 3)]:
             with self.subTest(lines=lines):
@@ -80,6 +76,28 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(decide(result(stage="bogus")).kind, "needs_human")
 
 
+class RetryTest(unittest.TestCase):
+    def test_ci_red_retries_until_cap(self):
+        for used, want in [(0, "retry"), (1, "retry"), (2, "needs_human")]:
+            with self.subTest(used=used):
+                a = decide(result(stage="ci", ci_green=False, retries=used))
+                self.assertEqual(a.kind, want)
+
+    def test_reject_retries_until_cap_shared_counter(self):
+        for used, want in [(0, "retry"), (1, "retry"), (2, "needs_human")]:
+            with self.subTest(used=used):
+                a = decide(result(verdicts=["reject"], retries=used))
+                self.assertEqual(a.kind, want)
+
+    def test_cap_reason_mentions_cap(self):
+        a = decide(result(stage="ci", ci_green=False, retries=2))
+        self.assertIn("retry cap", a.reason)
+
+    def test_forbidden_path_beats_retry(self):
+        a = decide(result(stage="ci", ci_green=False, paths=["requirements.txt"]))
+        self.assertEqual(a.kind, "needs_human")
+
+
 class MergeEligibilityTest(unittest.TestCase):
     def test_low_green_all_approve_merges(self):
         self.assertEqual(decide(result()).kind, "merge")
@@ -89,7 +107,7 @@ class MergeEligibilityTest(unittest.TestCase):
             "medium tier": result(lines_changed=100, verdicts=["approve"] * 2),
             "high tier": result(lines_changed=500, verdicts=["approve"] * 3),
             "ci red": result(ci_green=False),
-            "a reject": result(verdicts=["reject"]),
+            "garbled verdict": result(verdicts=["???"]),
             "no verdicts": result(verdicts=[]),
             "too few verdicts": result(lines_changed=10, llm_tier="medium",
                                        verdicts=["approve"]),
