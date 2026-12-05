@@ -24,9 +24,17 @@ jobs:
           perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/${{ github.event.sender.login }}/permission" --jq .permission)
           case "$perm" in admin|write|maintain) ;; *) echo "untrusted labeler"; exit 1 ;; esac
 
+      - name: App token (PRs opened by an App trigger CI normally)
+        id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+      - run: echo "GH_TOKEN=${{ steps.app.outputs.token }}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -54,10 +62,8 @@ jobs:
 
       - name: CI gate
         run: |
-          gh workflow run ci.yml --ref "factory/issue-$N"
-          sleep 10
-          id=$(gh run list --workflow ci.yml --branch "factory/issue-$N" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
-          gh run watch "$id" --exit-status && echo "CI=green" >> "$GITHUB_ENV" || echo "CI=red" >> "$GITHUB_ENV"
+          sleep 20
+          gh pr checks "factory/issue-$N" --watch --interval 10 && echo "CI=green" >> "$GITHUB_ENV" || echo "CI=red" >> "$GITHUB_ENV"
 
       - name: Decide reviewers
         run: echo "ACTION=$(python -m factory.cli ci --ci $CI)" >> "$GITHUB_ENV"
