@@ -1,6 +1,6 @@
 import unittest
 
-from app.calc import add, divide, multiply, subtract
+from app.calc import add, divide, multiply, round_to, subtract
 
 
 class CalcTest(unittest.TestCase):
@@ -23,6 +23,32 @@ class CalcTest(unittest.TestCase):
         self.assertEqual(subtract(5, 3), 2)
         self.assertEqual(subtract(3, 5), -2)
         self.assertEqual(subtract(4, 0), 4)
+
+    def test_round_to_typical(self):
+        self.assertEqual(round_to(3.14159, 2), 3.14)
+        self.assertEqual(round_to(3.7), 4)
+        self.assertIsInstance(round_to(3.7), int)
+        self.assertIsInstance(round_to(3.14159, 2), float)
+
+    def test_round_to_ties(self):
+        self.assertEqual(round_to(0.5), 1)
+        self.assertEqual(round_to(1.5), 2)
+        self.assertEqual(round_to(2.5), 3)
+        self.assertEqual(round_to(2.675, 2), 2.68)
+
+    def test_round_to_negative(self):
+        self.assertEqual(round_to(-2.5), -3)
+        self.assertEqual(round_to(-1.234, 1), -1.2)
+
+    def test_round_to_negative_places(self):
+        self.assertEqual(round_to(1250, -2), 1300)
+
+    def test_round_to_invalid(self):
+        for bad in (float("nan"), float("inf"), "1", None, True):
+            with self.assertRaises(ValueError):
+                round_to(bad)
+        with self.assertRaises(ValueError):
+            round_to(1.5, 1.5)
 
 
 if __name__ == "__main__":
