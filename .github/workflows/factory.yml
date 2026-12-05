@@ -80,44 +80,14 @@ jobs:
           git checkout -b "factory/issue-$N"
           claude -p "You are the builder agent. Implement spec.md in this repo, with tests. Run: python -m unittest discover -s tests -t . and ruff check . until both pass. Do not touch .github, factory/, or dependency files." \
             --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(python -m unittest:*),Bash(ruff check:*)"
+          cp spec.md "$RUNNER_TEMP/spec.md"
           rm -f issue.md spec.md
           git add -A && git commit -m "Factory: implement #$N" && git push -u origin "factory/issue-$N"
           gh pr create --base main --head "factory/issue-$N" --title "Factory: #$N" --body "Closes #$N"
 
-      - name: CI gate
+      - name: Gate loop (CI, reviewer, approver, builder retries)
         if: env.PAUSED != '1'
-        run: |
-          sleep 20
-          gh pr checks "factory/issue-$N" --watch --interval 10 && echo "CI=green" >> "$GITHUB_ENV" || echo "CI=red" >> "$GITHUB_ENV"
-
-      - name: Decide reviewers
-        if: env.PAUSED != '1'
-        run: echo "ACTION=$(python -m factory.cli ci --ci $CI)" >> "$GITHUB_ENV"
-
-      - name: Reviewer agent
-        if: env.PAUSED != '1' && fromJSON(env.ACTION).kind == 'review'
-        run: |
-          git diff origin/main...HEAD > diff.patch
-          claude -p "You are a code reviewer. Check diff.patch against the issue: gh issue view $N. Reply with a short review, last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
-            --disallowedTools "Edit,Write" --allowedTools "Read,Bash(gh issue view:*)" | tee review.md
-          v=$(tail -n1 review.md | sed 's/VERDICT: //')
-          gh pr comment "factory/issue-$N" --body-file review.md
-          echo "VERDICT=$v" >> "$GITHUB_ENV"
-
-      - name: Approver
-        if: env.PAUSED != '1'
-        run: |
-          if [ "$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')" = review ]; then
-            ACTION=$(python -m factory.cli review --ci "$CI" --verdict "$VERDICT")
-          fi
-          kind=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')
-          reason=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
-          if [ "$kind" = merge ]; then
-            gh pr merge "factory/issue-$N" --squash --delete-branch
-          else
-            gh issue edit "$N" --add-label needs-human
-            gh issue comment "$N" --body "Needs human: $reason"
-          fi
+        run: bash factory/gate.sh
 
       - name: Anything unexpected goes to the queue
         if: failure()
