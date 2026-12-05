@@ -35,6 +35,10 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
+      - name: Reset any previous attempt (re-adding the factory label resumes a run)
+        run: |
+          gh issue edit "$N" --remove-label needs-human || true
+          gh pr close "factory/issue-$N" --delete-branch 2>/dev/null || git push origin --delete "factory/issue-$N" 2>/dev/null || true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -91,3 +95,9 @@ jobs:
             gh issue edit "$N" --add-label needs-human
             gh issue comment "$N" --body "Needs human: $reason"
           fi
+
+      - name: Anything unexpected goes to the queue
+        if: failure()
+        run: |
+          gh issue edit "$N" --add-label needs-human
+          gh issue comment "$N" --body "Needs human: a pipeline step failed. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
