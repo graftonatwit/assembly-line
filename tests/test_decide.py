@@ -65,6 +65,17 @@ class FlowTest(unittest.TestCase):
                 a = decide(result(stage="ci", lines_changed=lines))
                 self.assertEqual(a, Action("review", reviewers=n))
 
+    def test_spec_open_questions_pause(self):
+        a = decide(result(stage="spec", open_questions=True))
+        self.assertEqual(a.kind, "pause_spec")
+        self.assertIn("open questions", a.reason)
+
+    def test_spec_medium_or_high_prediction_pauses(self):
+        for paths in (["a.py", "b.py", "c.py", "d.py"], ["app/auth/login.py"]):
+            with self.subTest(paths=paths):
+                a = decide(result(stage="spec", paths=paths, lines_changed=0))
+                self.assertEqual(a.kind, "pause_spec")
+
     def test_unknown_stage_needs_human(self):
         self.assertEqual(decide(result(stage="bogus")).kind, "needs_human")
 

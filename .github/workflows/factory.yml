@@ -11,13 +11,14 @@ permissions:
 
 jobs:
   run:
-    if: github.event.label.name == 'factory'
+    if: github.event.label.name == 'factory' || github.event.label.name == 'spec-ok'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       N: ${{ github.event.issue.number }}
+      LABEL: ${{ github.event.label.name }}
     steps:
       - name: Only collaborators can trigger
         run: |
@@ -35,10 +36,13 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
-      - name: Reset any previous attempt (re-adding the factory label resumes a run)
+      - name: Reset previous attempt (factory label restarts; spec-ok resumes after the spec)
         run: |
           gh issue edit "$N" --remove-label needs-human || true
-          gh pr close "factory/issue-$N" --delete-branch 2>/dev/null || git push origin --delete "factory/issue-$N" 2>/dev/null || true
+          if [ "$LABEL" = factory ]; then
+            gh issue edit "$N" --remove-label spec-ok || true
+            gh pr close "factory/issue-$N" --delete-branch 2>/dev/null || git push origin --delete "factory/issue-$N" 2>/dev/null || true
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -48,14 +52,30 @@ jobs:
       - run: pip install ruff && npm i -g @anthropic-ai/claude-code
       - run: git config user.name "software-factory" && git config user.email "factory@users.noreply.github.com"
 
-      - name: Spec agent
+      - name: Spec agent and gate
         run: |
-          gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
-          claude -p "You are the spec agent. Read issue.md and the repo. Write a short spec: what to change, acceptance criteria, then a final section '## Predicted files' listing one path per bullet. Output only the markdown." \
-            --disallowedTools "Edit,Write,Bash" > spec.md
-          gh issue comment "$N" --body-file spec.md
+          if [ "$LABEL" = spec-ok ]; then
+            # human approved the spec: reuse the latest spec comment, skip the gate
+            gh issue view "$N" --json comments --jq '[.comments[] | select(.body | startswith("<!-- factory-spec -->"))] | last | .body' > spec.md
+          else
+            gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
+            claude -p "You are the spec agent. Read issue.md and the repo. Write a short spec with these sections: what to change, acceptance criteria, '## Predicted files' (one path per bullet), '## Open questions' (bullets for anything ambiguous, or the single word None). Do not guess on ambiguity. Output only the markdown." \
+              --disallowedTools "Edit,Write,Bash" > spec.md
+            { echo "<!-- factory-spec -->"; cat spec.md; } > spec-comment.md
+            gh issue comment "$N" --body-file spec-comment.md
+            rm -f spec-comment.md
+            ACTION=$(python -m factory.cli spec --spec spec.md)
+            kind=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')
+            reason=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
+            if [ "$kind" != build ]; then
+              gh issue edit "$N" --add-label needs-human
+              gh issue comment "$N" --body "Needs human: $reason. Review the spec above, then add the \`spec-ok\` label to continue."
+              echo "PAUSED=1" >> "$GITHUB_ENV"
+            fi
+          fi
 
       - name: Builder agent
+        if: env.PAUSED != '1'
         run: |
           git checkout -b "factory/issue-$N"
           claude -p "You are the builder agent. Implement spec.md in this repo, with tests. Run: python -m unittest discover -s tests -t . and ruff check . until both pass. Do not touch .github, factory/, or dependency files." \
@@ -65,15 +85,17 @@ jobs:
           gh pr create --base main --head "factory/issue-$N" --title "Factory: #$N" --body "Closes #$N"
 
       - name: CI gate
+        if: env.PAUSED != '1'
         run: |
           sleep 20
           gh pr checks "factory/issue-$N" --watch --interval 10 && echo "CI=green" >> "$GITHUB_ENV" || echo "CI=red" >> "$GITHUB_ENV"
 
       - name: Decide reviewers
+        if: env.PAUSED != '1'
         run: echo "ACTION=$(python -m factory.cli ci --ci $CI)" >> "$GITHUB_ENV"
 
       - name: Reviewer agent
-        if: fromJSON(env.ACTION).kind == 'review'
+        if: env.PAUSED != '1' && fromJSON(env.ACTION).kind == 'review'
         run: |
           git diff origin/main...HEAD > diff.patch
           claude -p "You are a code reviewer. Check diff.patch against the issue: gh issue view $N. Reply with a short review, last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
@@ -83,6 +105,7 @@ jobs:
           echo "VERDICT=$v" >> "$GITHUB_ENV"
 
       - name: Approver
+        if: env.PAUSED != '1'
         run: |
           if [ "$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')" = review ]; then
             ACTION=$(python -m factory.cli review --ci "$CI" --verdict "$VERDICT")
