@@ -6,6 +6,7 @@ from app.calc import (
     average,
     clamp,
     divide,
+    double,
     is_even,
     modulo,
     multiply,
@@ -51,6 +52,11 @@ class CalcTest(unittest.TestCase):
     def test_negate(self):
         self.assertEqual(negate(3), -3)
         self.assertEqual(negate(-2), 2)
+
+    def test_double(self):
+        self.assertEqual(double(3), 6)
+        self.assertEqual(double(0), 0)
+        self.assertEqual(double(-1.5), -3.0)
 
     def test_power(self):
         self.assertEqual(power(2, 3), 8)
