@@ -36,6 +36,10 @@ def absolute(a: float) -> float:
     return abs(a)
 
 
+def is_even(n: int) -> bool:
+    return n % 2 == 0
+
+
 def power(a: float, b: float) -> float:
     return a**b
 
