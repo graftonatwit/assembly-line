@@ -14,6 +14,15 @@ escalate() {  # $1 reason; last failure from $FB is attached
   gh issue comment "$N" --body-file "$RUNNER_TEMP/esc.md"
 }
 
+focus() {
+  case "$1" in
+    correctness) echo "logic errors, edge cases, and whether the diff does what the issue asks" ;;
+    security) echo "injection, secrets, unsafe input handling, risky file or network access" ;;
+    tests) echo "whether the tests cover the change and would fail if it broke" ;;
+    *) echo "overall correctness against the issue" ;;
+  esac
+}
+
 ci_gate() {
   sleep 20
   if gh pr checks "$B" --watch --interval 10; then CI=green; else CI=red; fi
@@ -36,11 +45,18 @@ while true; do
   ci_gate
   ACTION=$(python -m factory.cli ci --ci "$CI" --retries "$r"); kind=$(field kind)
   if [ "$kind" = review ]; then
-    git diff origin/main...HEAD | claude -p "You are a code reviewer. The diff is on stdin. Check it against the issue: gh issue view $N. Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
-      --disallowedTools "Edit,Write" --allowedTools "Bash(gh issue view:*)" > "$FB"
-    gh pr comment "$B" --body-file "$FB"
-    v=$(tail -n1 "$FB" | tr -d '\r' | sed 's/VERDICT: *//')
-    ACTION=$(python -m factory.cli review --ci "$CI" --verdict "$v" --retries "$r"); kind=$(field kind)
+    roles=$(python -c "import json,sys;print(' '.join(json.load(sys.stdin)['roles']))" <<<"$ACTION")
+    args=(); : > "$FB"
+    for role in $roles; do
+      out="$RUNNER_TEMP/review-$role.md"
+      git diff origin/main...HEAD | claude -p "You are the $role reviewer for this change. The diff is on stdin. Check it against the issue: gh issue view $N. Focus on: $(focus "$role"). Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
+        --disallowedTools "Edit,Write" --allowedTools "Bash(gh issue view:*)" > "$out"
+      { echo "**Reviewer: $role**"; echo; cat "$out"; } > "$out.comment"
+      gh pr comment "$B" --body-file "$out.comment"
+      cat "$out.comment" >> "$FB"; echo >> "$FB"
+      args+=(--verdict "$(tail -n1 "$out" | tr -d '\r' | sed 's/VERDICT: *//')")
+    done
+    ACTION=$(python -m factory.cli review --ci "$CI" "${args[@]}" --retries "$r"); kind=$(field kind)
   fi
   case "$kind" in
     merge) gh pr merge "$B" --squash --delete-branch; exit $? ;;
