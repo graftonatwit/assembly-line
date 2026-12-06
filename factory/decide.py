@@ -23,6 +23,7 @@ FORBIDDEN = [
 SENSITIVE = ["*auth*", "*migrations*", "*.github/*"]
 
 # ponytail: fixed thresholds, tune after the 10-issue acceptance run (#10).
+MAX_COST_USD = 5.0  # per workflow run, checked at each decision
 MAX_RETRIES = 2  # CI failures and reviewer rejections share this budget
 LOW_MAX_LINES, LOW_MAX_FILES = 50, 3
 HIGH_MIN_LINES, HIGH_MIN_FILES = 301, 11
@@ -39,6 +40,7 @@ class StageResult:
     llm_tier: str | None = None  # LLM opinion; can only raise the tier
     open_questions: bool = False  # spec agent flagged ambiguity
     retries: int = 0  # builder retries already used
+    cost_usd: float = 0.0  # spend so far this run
 
 
 @dataclass
@@ -78,6 +80,10 @@ def decide(r: StageResult) -> Action:
     bad = [p for p in r.paths if _match(p, FORBIDDEN)]
     if bad:
         return Action("needs_human", f"forbidden paths touched: {', '.join(bad)}")
+    if r.cost_usd > MAX_COST_USD:
+        return Action(
+            "needs_human", f"run cost ${r.cost_usd:.2f} exceeds ${MAX_COST_USD:.2f} cap"
+        )
     tier = risk_tier(r)
     if r.stage == "spec":
         if r.open_questions:

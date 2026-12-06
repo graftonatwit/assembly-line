@@ -103,6 +103,18 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(a.kind, "needs_human")
 
 
+class CostCapTest(unittest.TestCase):
+    def test_cap_boundary_at_every_stage(self):
+        for stage in ("spec", "ci", "review"):
+            for cost, want_cap in [(0.0, False), (5.0, False), (5.01, True)]:
+                with self.subTest(stage=stage, cost=cost):
+                    a = decide(result(stage=stage, cost_usd=cost))
+                    self.assertEqual("cap" in a.reason, want_cap)
+                    if want_cap:
+                        self.assertEqual(a.kind, "needs_human")
+                        self.assertIn("$5.01", a.reason)
+
+
 class MergeEligibilityTest(unittest.TestCase):
     def test_low_green_all_approve_merges(self):
         self.assertEqual(decide(result()).kind, "merge")
