@@ -60,7 +60,7 @@ jobs:
           else
             gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
             source factory/agent.sh
-            agent spec "You are the spec agent. Read issue.md and the repo. Write a short spec with these sections: what to change, acceptance criteria, '## Predicted files' (one path per bullet), '## Open questions' (bullets for anything ambiguous, or the single word None). Do not guess on ambiguity. Output only the markdown." \
+            agent spec "You are the spec agent. Read issue.md and the repo. Write a short spec with these sections: what to change, acceptance criteria, '## Predicted files' (one path per bullet), '## Open questions' (bullets, or the single word None). An open question is only a real ambiguity that would change what gets built and that the issue does not settle. Do not ask about anything the issue already scopes out or states (explicit types, limits or error cases, 'no other changes'); take the simplest reading of the issue as written and list such choices as bullets under '## Assumptions' instead. If a real ambiguity remains, do not guess: ask. Output only the markdown." \
               --disallowedTools "Edit,Write,Bash" > spec.md
             { echo "<!-- factory-spec -->"; cat spec.md; } > spec-comment.md
             gh issue comment "$N" --body-file spec-comment.md
