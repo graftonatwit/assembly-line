@@ -36,6 +36,16 @@ def power(a: float, b: float) -> float:
     return a**b
 
 
+def clamp(value: float, low: float, high: float) -> float:
+    if low > high:
+        raise ValueError("low above high")
+    if value < low:
+        return low
+    if value > high:
+        return high
+    return value
+
+
 def round_to(x: float, places: int = 0) -> float:
     """Round x to `places` decimal places, ties away from zero.
 
