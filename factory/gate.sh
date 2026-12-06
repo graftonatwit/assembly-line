@@ -6,6 +6,7 @@ source factory/agent.sh
 B="factory/issue-$N"
 FB="$RUNNER_TEMP/feedback.md"   # last failure output or review, shown to builder and humans
 r=0
+m=0
 
 field() { python -c "import json,sys;print(json.load(sys.stdin)['$1'])" <<<"$ACTION"; }
 
@@ -60,7 +61,12 @@ while true; do
     ACTION=$(python -m factory.cli review --ci "$CI" "${args[@]}" --retries "$r" --cost "$(python -m factory.cost total)"); kind=$(field kind)
   fi
   case "$kind" in
-    merge) gh pr merge "$B" --squash --delete-branch; exit $? ;;
+    merge)
+      gh pr merge "$B" --squash --delete-branch && exit 0
+      # main moved while we ran (parallel factory runs): update the branch, re-run CI and review
+      m=$((m + 1))
+      if [ "$m" -gt 2 ] || ! gh pr update-branch "$B"; then escalate "merge failed after $m tries"; exit 0; fi
+      git fetch -q origin && git reset -q --hard "origin/$B" ;;
     retry)
       r=$((r + 1))
       if ! fix; then escalate "builder retry $r changed nothing or could not push"; exit 0; fi ;;
