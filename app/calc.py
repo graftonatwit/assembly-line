@@ -28,6 +28,10 @@ def subtract(a: float, b: float) -> float:
     return a - b
 
 
+def negate(a: float) -> float:
+    return -a
+
+
 def power(a: float, b: float) -> float:
     return a**b
 

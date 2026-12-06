@@ -1,6 +1,6 @@
 import unittest
 
-from app.calc import add, divide, modulo, multiply, power, round_to, subtract
+from app.calc import add, divide, modulo, multiply, negate, power, round_to, subtract
 
 
 class CalcTest(unittest.TestCase):
@@ -33,6 +33,10 @@ class CalcTest(unittest.TestCase):
         self.assertEqual(subtract(5, 3), 2)
         self.assertEqual(subtract(3, 5), -2)
         self.assertEqual(subtract(4, 0), 4)
+
+    def test_negate(self):
+        self.assertEqual(negate(3), -3)
+        self.assertEqual(negate(-2), 2)
 
     def test_power(self):
         self.assertEqual(power(2, 3), 8)
