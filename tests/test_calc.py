@@ -2,6 +2,7 @@ import unittest
 
 from app.calc import (
     add,
+    average,
     clamp,
     divide,
     modulo,
@@ -94,6 +95,15 @@ class CalcTest(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             clamp(1, 5, 0)
         self.assertEqual(str(ctx.exception), "low above high")
+
+    def test_average(self):
+        self.assertEqual(average([1, 2, 3, 4]), 2.5)
+        self.assertEqual(average([5]), 5)
+
+    def test_average_empty(self):
+        with self.assertRaises(ValueError) as ctx:
+            average([])
+        self.assertEqual(str(ctx.exception), "empty")
 
 
 if __name__ == "__main__":
