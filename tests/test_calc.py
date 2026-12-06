@@ -6,6 +6,7 @@ from app.calc import (
     average,
     clamp,
     divide,
+    is_even,
     modulo,
     multiply,
     negate,
@@ -121,6 +122,12 @@ class CalcTest(unittest.TestCase):
         self.assertEqual(absolute(5), 5)
         self.assertEqual(absolute(-5), 5)
         self.assertEqual(absolute(0), 0)
+
+    def test_is_even(self):
+        self.assertIs(is_even(0), True)
+        self.assertIs(is_even(2), True)
+        self.assertIs(is_even(3), False)
+        self.assertIs(is_even(-4), True)
 
 
 if __name__ == "__main__":
