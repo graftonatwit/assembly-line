@@ -59,12 +59,13 @@ jobs:
             gh issue view "$N" --json comments --jq '[.comments[] | select(.body | startswith("<!-- factory-spec -->"))] | last | .body' > spec.md
           else
             gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
-            claude -p "You are the spec agent. Read issue.md and the repo. Write a short spec with these sections: what to change, acceptance criteria, '## Predicted files' (one path per bullet), '## Open questions' (bullets for anything ambiguous, or the single word None). Do not guess on ambiguity. Output only the markdown." \
+            source factory/agent.sh
+            agent spec "You are the spec agent. Read issue.md and the repo. Write a short spec with these sections: what to change, acceptance criteria, '## Predicted files' (one path per bullet), '## Open questions' (bullets for anything ambiguous, or the single word None). Do not guess on ambiguity. Output only the markdown." \
               --disallowedTools "Edit,Write,Bash" > spec.md
             { echo "<!-- factory-spec -->"; cat spec.md; } > spec-comment.md
             gh issue comment "$N" --body-file spec-comment.md
             rm -f spec-comment.md
-            ACTION=$(python -m factory.cli spec --spec spec.md)
+            ACTION=$(python -m factory.cli spec --spec spec.md --cost "$(python -m factory.cost total)")
             kind=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')
             reason=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
             if [ "$kind" != build ]; then
@@ -78,7 +79,8 @@ jobs:
         if: env.PAUSED != '1'
         run: |
           git checkout -b "factory/issue-$N"
-          claude -p "You are the builder agent. Implement spec.md in this repo, with tests. Run: python -m unittest discover -s tests -t . and ruff check . until both pass. Do not touch .github, factory/, or dependency files." \
+          source factory/agent.sh
+          agent build "You are the builder agent. Implement spec.md in this repo, with tests. Run: python -m unittest discover -s tests -t . and ruff check . until both pass. Do not touch .github, factory/, or dependency files." \
             --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(python -m unittest:*),Bash(ruff check:*)"
           cp spec.md "$RUNNER_TEMP/spec.md"
           rm -f issue.md spec.md
@@ -94,3 +96,10 @@ jobs:
         run: |
           gh issue edit "$N" --add-label needs-human
           gh issue comment "$N" --body "Needs human: a pipeline step failed. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Run log
+        if: always()
+        run: |
+          python -m factory.cost render > "$RUNNER_TEMP/log.md" || exit 0
+          cat "$RUNNER_TEMP/log.md" >> "$GITHUB_STEP_SUMMARY"
+          gh issue comment "$N" --body-file "$RUNNER_TEMP/log.md"

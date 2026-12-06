@@ -3,7 +3,8 @@ import argparse
 import json
 import subprocess
 
-from factory.decide import StageResult, decide
+from factory.cost import append
+from factory.decide import StageResult, decide, risk_tier
 
 
 def git(*args):
@@ -41,6 +42,7 @@ def main():
     p.add_argument("--verdict", action="append", default=[])
     p.add_argument("--llm-tier")
     p.add_argument("--retries", type=int, default=0)
+    p.add_argument("--cost", type=float, default=0.0)
     p.add_argument("--spec", help="spec markdown file (spec stage)")
     a = p.parse_args()
     open_q = False
@@ -51,9 +53,14 @@ def main():
         paths, lines = diff_facts(a.base)
     # ponytail: coverage delta not measured yet, always 0.
     r = StageResult(
-        a.stage, paths, lines, 0.0, a.ci == "green", a.verdict, a.llm_tier, open_q, a.retries
+        a.stage, paths, lines, 0.0, a.ci == "green", a.verdict, a.llm_tier, open_q, a.retries,
+        a.cost,
     )
-    print(json.dumps(decide(r).__dict__))
+    action = decide(r)
+    tier = risk_tier(r)
+    append(type="decide", stage=a.stage, kind=action.kind, tier=tier,
+           reason=action.reason, verdicts=a.verdict)
+    print(json.dumps({**action.__dict__, "tier": tier}))
 
 
 if __name__ == "__main__":
