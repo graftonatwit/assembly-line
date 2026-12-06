@@ -1,6 +1,6 @@
 import unittest
 
-from app.calc import add, divide, multiply, power, round_to, subtract
+from app.calc import add, divide, modulo, multiply, power, round_to, subtract
 
 
 class CalcTest(unittest.TestCase):
@@ -13,6 +13,16 @@ class CalcTest(unittest.TestCase):
     def test_divide_by_zero(self):
         with self.assertRaises(ValueError):
             divide(1, 0)
+
+    def test_modulo(self):
+        self.assertEqual(modulo(7, 3), 1)
+        self.assertEqual(modulo(6, 3), 0)
+
+    def test_modulo_by_zero(self):
+        for a in (0, 1):
+            with self.assertRaises(ValueError) as ctx:
+                modulo(a, 0)
+            self.assertEqual(str(ctx.exception), "modulo by zero")
 
     def test_multiply(self):
         self.assertEqual(multiply(2, 3), 6)

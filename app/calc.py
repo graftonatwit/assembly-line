@@ -14,6 +14,12 @@ def divide(a: float, b: float) -> float:
     return a / b
 
 
+def modulo(a: float, b: float) -> float:
+    if b == 0:
+        raise ValueError("modulo by zero")
+    return a % b
+
+
 def multiply(a: float, b: float) -> float:
     return a * b
 
