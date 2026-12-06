@@ -46,6 +46,12 @@ def clamp(value: float, low: float, high: float) -> float:
     return value
 
 
+def average(values: list[float]) -> float:
+    if not values:
+        raise ValueError("empty")
+    return sum(values) / len(values)
+
+
 def round_to(x: float, places: int = 0) -> float:
     """Round x to `places` decimal places, ties away from zero.
 
