@@ -56,10 +56,15 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(decide(result(stage="spec")).kind, "build")
 
     def test_ci_green_reviewer_count_by_tier(self):
-        for lines, n in [(10, 1), (100, 2), (500, 3)]:
+        want = {
+            10: ["general"],
+            100: ["correctness", "security"],
+            500: ["correctness", "security", "tests"],
+        }
+        for lines, roles in want.items():
             with self.subTest(lines=lines):
                 a = decide(result(stage="ci", lines_changed=lines))
-                self.assertEqual(a, Action("review", reviewers=n))
+                self.assertEqual(a, Action("review", reviewers=len(roles), roles=roles))
 
     def test_spec_open_questions_pause(self):
         a = decide(result(stage="spec", open_questions=True))

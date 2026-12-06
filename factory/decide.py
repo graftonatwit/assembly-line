@@ -7,7 +7,12 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 
 TIERS = ["low", "medium", "high"]
-REVIEWERS = {"low": 1, "medium": 2, "high": 3}
+ROLES = {
+    "low": ["general"],
+    "medium": ["correctness", "security"],
+    "high": ["correctness", "security", "tests"],
+}
+REVIEWERS = {t: len(r) for t, r in ROLES.items()}
 
 # Always escalate: the factory must not edit its own guardrails or supply chain.
 FORBIDDEN = [
@@ -41,6 +46,7 @@ class Action:
     kind: str  # "build" | "pause_spec" | "review" | "retry" | "merge" | "needs_human"
     reason: str = ""
     reviewers: int = 0
+    roles: list[str] = field(default_factory=list)
 
 
 def _match(path, patterns):
@@ -82,7 +88,7 @@ def decide(r: StageResult) -> Action:
     if r.stage == "ci":
         if not r.ci_green:
             return _retry_or_escalate(r, "CI failed")
-        return Action("review", reviewers=REVIEWERS[tier])
+        return Action("review", reviewers=REVIEWERS[tier], roles=ROLES[tier])
     if r.stage == "review":
         if not r.ci_green:
             return Action("needs_human", "CI not green at review")
