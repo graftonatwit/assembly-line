@@ -1,6 +1,16 @@
 import unittest
 
-from app.calc import add, divide, modulo, multiply, negate, power, round_to, subtract
+from app.calc import (
+    add,
+    clamp,
+    divide,
+    modulo,
+    multiply,
+    negate,
+    power,
+    round_to,
+    subtract,
+)
 
 
 class CalcTest(unittest.TestCase):
@@ -68,6 +78,22 @@ class CalcTest(unittest.TestCase):
                 round_to(bad)
         with self.assertRaises(ValueError):
             round_to(1.5, 1.5)
+
+    def test_clamp_inside(self):
+        self.assertEqual(clamp(5, 0, 10), 5)
+        self.assertEqual(clamp(0, 0, 10), 0)
+        self.assertEqual(clamp(10, 0, 10), 10)
+
+    def test_clamp_below(self):
+        self.assertEqual(clamp(-1, 0, 10), 0)
+
+    def test_clamp_above(self):
+        self.assertEqual(clamp(11, 0, 10), 10)
+
+    def test_clamp_low_above_high(self):
+        with self.assertRaises(ValueError) as ctx:
+            clamp(1, 5, 0)
+        self.assertEqual(str(ctx.exception), "low above high")
 
 
 if __name__ == "__main__":
