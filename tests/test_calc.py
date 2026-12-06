@@ -9,6 +9,7 @@ from app.calc import (
     modulo,
     multiply,
     negate,
+    percent,
     power,
     round_to,
     subtract,
@@ -54,6 +55,16 @@ class CalcTest(unittest.TestCase):
         self.assertEqual(power(2, 3), 8)
         self.assertEqual(power(5, 0), 1)
         self.assertEqual(power(2, -1), 0.5)
+
+    def test_percent(self):
+        self.assertEqual(percent(1, 4), 25.0)
+        self.assertEqual(percent(50, 200), 25)
+
+    def test_percent_whole_zero(self):
+        for part in (0, 1):
+            with self.assertRaises(ValueError) as ctx:
+                percent(part, 0)
+            self.assertEqual(str(ctx.exception), "whole is zero")
 
     def test_round_to_typical(self):
         self.assertEqual(round_to(3.14159, 2), 3.14)
