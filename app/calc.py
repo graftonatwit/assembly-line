@@ -32,6 +32,10 @@ def negate(a: float) -> float:
     return -a
 
 
+def double(a: float) -> float:
+    return a * 2
+
+
 def absolute(a: float) -> float:
     return abs(a)
 
