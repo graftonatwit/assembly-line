@@ -1,6 +1,7 @@
 import unittest
 
 from app.calc import (
+    absolute,
     add,
     average,
     clamp,
@@ -104,6 +105,11 @@ class CalcTest(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             average([])
         self.assertEqual(str(ctx.exception), "empty")
+
+    def test_absolute(self):
+        self.assertEqual(absolute(5), 5)
+        self.assertEqual(absolute(-5), 5)
+        self.assertEqual(absolute(0), 0)
 
 
 if __name__ == "__main__":
