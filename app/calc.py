@@ -56,6 +56,12 @@ def average(values: list[float]) -> float:
     return sum(values) / len(values)
 
 
+def percent(part: float, whole: float) -> float:
+    if whole == 0:
+        raise ValueError("whole is zero")
+    return part / whole * 100
+
+
 def round_to(x: float, places: int = 0) -> float:
     """Round x to `places` decimal places, ties away from zero.
 
