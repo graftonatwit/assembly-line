@@ -32,8 +32,20 @@ def negate(a: float) -> float:
     return -a
 
 
+def double(a: float) -> float:
+    return a * 2
+
+
 def absolute(a: float) -> float:
     return abs(a)
+
+
+def is_even(n: int) -> bool:
+    return n % 2 == 0
+
+
+def is_positive(a: float) -> bool:
+    return a > 0
 
 
 def power(a: float, b: float) -> float:
