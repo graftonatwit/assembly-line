@@ -8,6 +8,7 @@ from app.calc import (
     divide,
     double,
     is_even,
+    is_negative,
     is_positive,
     modulo,
     multiply,
@@ -140,6 +141,11 @@ class CalcTest(unittest.TestCase):
         self.assertIs(is_positive(1), True)
         self.assertIs(is_positive(0), False)
         self.assertIs(is_positive(-1), False)
+
+    def test_is_negative(self):
+        self.assertIs(is_negative(-1), True)
+        self.assertIs(is_negative(0), False)
+        self.assertIs(is_negative(1), False)
 
 
 if __name__ == "__main__":
