@@ -48,6 +48,10 @@ def is_positive(a: float) -> bool:
     return a > 0
 
 
+def is_negative(a: float) -> bool:
+    return a < 0
+
+
 def power(a: float, b: float) -> float:
     return a**b
 
