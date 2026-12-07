@@ -1,0 +1,158 @@
+name: Assembly Line (shared)
+# Reusable pipeline. A repo opts in with a small caller workflow (see install.sh) and `secrets: inherit`.
+on:
+  workflow_call:
+    inputs:
+      check:
+        description: Command that must pass (tests, lint). The builder runs it and the gate re-runs it.
+        type: string
+        default: python -m pytest -q
+      setup:
+        description: Install command. Empty means auto-detect (requirements.txt, pyproject.toml, package.json).
+        type: string
+        default: ""
+      python:
+        type: string
+        default: "3.12"
+      automerge:
+        description: Merge low-risk changes that pass everything. Off means they wait in Needs human, ready to merge.
+        type: boolean
+        default: false
+      forbidden:
+        description: Extra space-separated globs that always go to a human.
+        type: string
+        default: ""
+      sensitive:
+        description: Extra space-separated globs that make a change high risk.
+        type: string
+        default: ""
+      ref:
+        description: Assembly Line version (branch, tag or commit) to run.
+        type: string
+        default: main
+
+jobs:
+  run:
+    if: github.event.label.name == 'factory' || github.event.label.name == 'spec-ok'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      N: ${{ github.event.issue.number }}
+      LABEL: ${{ github.event.label.name }}
+      BASE: ${{ github.event.repository.default_branch }}
+      AUTOMERGE: ${{ inputs.automerge }}
+      AL_FORBIDDEN: ${{ inputs.forbidden }}
+      AL_SENSITIVE: ${{ inputs.sensitive }}
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Only collaborators can trigger
+        run: |
+          perm=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/${{ github.event.sender.login }}/permission" --jq .permission)
+          case "$perm" in admin|write|maintain) ;; *) echo "untrusted labeler"; exit 1 ;; esac
+
+      - name: App token (PRs opened by an App trigger CI normally)
+        id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_KEY }}
+      - name: Explain a missing App or secret
+        if: failure() && steps.app.outcome == 'failure'
+        run: |
+          gh issue edit "$N" --add-label needs-human
+          gh issue comment "$N" --body "Needs human: could not get a token for the Assembly Line GitHub App. Install the App on this repo (or on all repos) and check the FACTORY_APP_ID and FACTORY_APP_KEY secrets, then re-add the \`factory\` label."
+          exit 1
+      - run: echo "GH_TOKEN=${{ steps.app.outputs.token }}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - name: Get Assembly Line
+        env:
+          REF: ${{ inputs.ref }}
+          CHECK_CMD: ${{ inputs.check }}
+        run: |
+          git clone -q https://github.com/graftonatwit/assembly-line "$RUNNER_TEMP/al"
+          git -C "$RUNNER_TEMP/al" checkout -q "$REF"
+          printf '%s\n' "$CHECK_CMD" > "$RUNNER_TEMP/check.sh"
+          { echo "AL=$RUNNER_TEMP/al"; echo "PYTHONPATH=$RUNNER_TEMP/al"; echo "CHECK=$RUNNER_TEMP/check.sh"; } >> "$GITHUB_ENV"
+      - name: Reset previous attempt (factory label restarts; spec-ok resumes after the spec)
+        run: |
+          gh issue edit "$N" --remove-label needs-human || true
+          if [ "$LABEL" = factory ]; then
+            gh issue edit "$N" --remove-label spec-ok || true
+            gh pr close "factory/issue-$N" --delete-branch 2>/dev/null || git push origin --delete "factory/issue-$N" 2>/dev/null || true
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the repo's dependencies and the agent
+        env:
+          SETUP: ${{ inputs.setup }}
+        run: |
+          if [ -n "$SETUP" ]; then bash -c "$SETUP"
+          elif [ -f requirements.txt ]; then pip install -r requirements.txt
+          elif [ -f pyproject.toml ]; then pip install -e . || true
+          elif [ -f package-lock.json ]; then npm ci
+          elif [ -f package.json ]; then npm install
+          fi
+          pip install pytest ruff
+          npm i -g @anthropic-ai/claude-code
+          git config user.name "assembly-line" && git config user.email "assembly-line@users.noreply.github.com"
+
+      - name: Spec agent and gate
+        run: |
+          if [ "$LABEL" = spec-ok ]; then
+            # human approved the spec: reuse the latest spec comment, skip the gate
+            gh issue view "$N" --json comments --jq '[.comments[] | select(.body | startswith("<!-- factory-spec -->"))] | last | .body' > spec.md
+          else
+            gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
+            source "$AL/factory/agent.sh"
+            agent spec "You are the spec agent. Read issue.md and the repo. Write a short spec with these sections: what to change, acceptance criteria, '## Predicted files' (one path per bullet), '## Open questions' (bullets, or the single word None). An open question is only a real ambiguity that would change what gets built and that the issue does not settle. Do not ask about anything the issue already scopes out or states (explicit types, limits or error cases, 'no other changes'); take the simplest reading of the issue as written and list such choices as bullets under '## Assumptions' instead. If a real ambiguity remains, do not guess: ask. Output only the markdown." \
+              --disallowedTools "Edit,Write,Bash" > spec.md
+            { echo "<!-- factory-spec -->"; cat spec.md; } > spec-comment.md
+            gh issue comment "$N" --body-file spec-comment.md
+            rm -f spec-comment.md
+            ACTION=$(python -m factory.cli spec --spec spec.md --cost "$(python -m factory.cost total)")
+            kind=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')
+            reason=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
+            if [ "$kind" != build ]; then
+              gh issue edit "$N" --add-label needs-human
+              gh issue comment "$N" --body "Needs human: $reason. Review the spec above, then add the \`spec-ok\` label to continue."
+              echo "PAUSED=1" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Builder agent
+        if: env.PAUSED != '1'
+        run: |
+          git checkout -b "factory/issue-$N"
+          source "$AL/factory/agent.sh"
+          agent build "You are the builder agent. Implement spec.md in this repo, with tests. Run: bash $CHECK until it passes. Do not touch .github, factory/, or dependency files." \
+            --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(bash $CHECK:*)"
+          cp spec.md "$RUNNER_TEMP/spec.md"
+          rm -f issue.md spec.md
+          git add -A && git commit -m "Assembly Line: implement #$N" && git push -u origin "factory/issue-$N"
+          gh pr create --base "$BASE" --head "factory/issue-$N" --title "Assembly Line: #$N" --body "Closes #$N"
+
+      - name: Gate loop (checks, reviewers, approver, builder retries)
+        if: env.PAUSED != '1'
+        run: bash "$AL/factory/gate.sh"
+
+      - name: Anything unexpected goes to the queue
+        if: failure() && steps.app.outcome == 'success'
+        run: |
+          gh issue edit "$N" --add-label needs-human
+          gh issue comment "$N" --body "Needs human: a pipeline step failed. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Run log
+        if: always()
+        run: |
+          python -m factory.cost render > "$RUNNER_TEMP/log.md" || exit 0
+          cat "$RUNNER_TEMP/log.md" >> "$GITHUB_STEP_SUMMARY"
+          gh issue comment "$N" --body-file "$RUNNER_TEMP/log.md"

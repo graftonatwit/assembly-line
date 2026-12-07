@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Gate loop: CI -> reviewer -> approver, with builder retries. Policy lives in factory/decide.py.
-# Needs env: N (issue number), GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, RUNNER_TEMP.
+# Needs env: N (issue number), GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, RUNNER_TEMP, AL (Assembly Line checkout),
+# CHECK (script with the repo's check command), BASE (default branch), AUTOMERGE (true|false).
 set -uo pipefail
-source factory/agent.sh
+source "$AL/factory/agent.sh"
 B="factory/issue-$N"
 FB="$RUNNER_TEMP/feedback.md"   # last failure output or review, shown to builder and humans
 r=0
@@ -25,11 +26,14 @@ focus() {
   esac
 }
 
-ci_gate() {
-  sleep 20
-  if gh pr checks "$B" --watch --interval 10; then CI=green; else CI=red; fi
+ci_gate() {  # the repo's check command here, then its own CI if it has any
+  CI=green
+  if ! bash "$CHECK" > "$FB" 2>&1; then CI=red; tail -n 80 "$FB" > "$FB.t"; mv "$FB.t" "$FB"; return; fi
   : > "$FB"
-  if [ "$CI" = red ]; then
+  sleep 20
+  [ "$(gh pr checks "$B" --json name --jq length 2>/dev/null || echo 0)" = 0 ] && return
+  if ! gh pr checks "$B" --watch --interval 10; then
+    CI=red
     id=$(gh run list --branch "$B" --event pull_request --limit 1 --json databaseId --jq '.[0].databaseId')
     gh run view "$id" --log-failed 2>&1 | tail -n 80 > "$FB"
   fi
@@ -37,10 +41,10 @@ ci_gate() {
 
 fix() {  # builder retry, feedback in $FB
   cp "$RUNNER_TEMP/spec.md" spec.md; cp "$FB" feedback.md
-  agent "retry-$r" "You are the builder agent. Your last attempt on this branch was rejected. Read feedback.md (CI failure output or reviewer comments) and spec.md, then fix the code and tests. Run: python -m unittest discover -s tests -t . and ruff check . until both pass. Do not touch .github, factory/, or dependency files." \
-    --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(python -m unittest:*),Bash(ruff check:*)"
+  agent "retry-$r" "You are the builder agent. Your last attempt on this branch was rejected. Read feedback.md (CI failure output or reviewer comments) and spec.md, then fix the code and tests. Run: bash $CHECK until it passes. Do not touch .github, factory/, or dependency files." \
+    --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(bash $CHECK:*)"
   rm -f spec.md feedback.md
-  git add -A && git commit -m "Factory: retry $r for #$N" && git push
+  git add -A && git commit -m "Assembly Line: retry $r for #$N" && git push
 }
 
 while true; do
@@ -51,7 +55,7 @@ while true; do
     args=(); : > "$FB"
     for role in $roles; do
       out="$RUNNER_TEMP/review-$role.md"
-      git diff origin/main...HEAD | agent "review-$role" "You are the $role reviewer for this change. The diff is on stdin. Check it against the issue: gh issue view $N. Focus on: $(focus "$role"). Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
+      git diff "origin/$BASE...HEAD" | agent "review-$role" "You are the $role reviewer for this change. The diff is on stdin. Check it against the issue: gh issue view $N. Focus on: $(focus "$role"). Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
         --disallowedTools "Edit,Write" --allowedTools "Bash(gh issue view:*)" > "$out"
       { echo "**Reviewer: $role**"; echo; cat "$out"; } > "$out.comment"
       gh pr comment "$B" --body-file "$out.comment"
@@ -62,6 +66,7 @@ while true; do
   fi
   case "$kind" in
     merge)
+      if [ "$AUTOMERGE" != true ]; then escalate "ready to merge: checks and reviews passed, low risk. Auto-merge is off for this repo, so merge the PR yourself."; exit 0; fi
       gh pr merge "$B" --squash --delete-branch && exit 0
       # main moved while we ran (parallel factory runs): update the branch, re-run CI and review
       m=$((m + 1))
