@@ -3,6 +3,7 @@
 Pure: no LLM or GitHub calls. Workflows feed it facts and act on the answer.
 Retry (#7), spec gate (#6) and cost cap (#9) extend this module later.
 """
+import os
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 
@@ -19,8 +20,8 @@ FORBIDDEN = [
     ".github/workflows/*", "*CODEOWNERS", ".env*", "*/.env*", "secrets/*",
     "*/secrets/*", "requirements*.txt", "pyproject.toml", "package.json",
     "*.lock", "*-lock.json", "*lock.yaml", "factory/*", "ruff.toml",
-]
-SENSITIVE = ["*auth*", "*migrations*", "*.github/*"]
+] + os.environ.get("AL_FORBIDDEN", "").split()  # per-repo extras from the caller workflow
+SENSITIVE = ["*auth*", "*migrations*", "*.github/*"] + os.environ.get("AL_SENSITIVE", "").split()
 
 # ponytail: fixed thresholds, tune after the 10-issue acceptance run (#10).
 MAX_COST_USD = 5.0  # per workflow run, checked at each decision

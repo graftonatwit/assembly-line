@@ -1,6 +1,7 @@
 """Glue: read git diff facts for a branch, feed decide(), print the action as JSON."""
 import argparse
 import json
+import os
 import subprocess
 
 from factory.cost import append
@@ -37,7 +38,7 @@ def parse_spec(text):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("stage")
-    p.add_argument("--base", default="origin/main")
+    p.add_argument("--base", default="origin/" + os.environ.get("BASE", "main"))
     p.add_argument("--ci", choices=["green", "red"], default="red")
     p.add_argument("--verdict", action="append", default=[])
     p.add_argument("--llm-tier")
