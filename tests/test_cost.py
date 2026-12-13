@@ -36,6 +36,7 @@ class CostLogTest(unittest.TestCase):
         self.assertIn("agent: spec", out)
         self.assertIn("review (tier low)", out)
         self.assertIn("**$0.40**", out)
+        self.assertTrue(out.startswith("**Assembly Line used $0.40 of Claude usage**"))
 
     def test_no_log_outside_workflow(self):
         del os.environ["RUNNER_TEMP"]
