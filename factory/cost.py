@@ -32,7 +32,8 @@ def total():
 
 
 def render():
-    out = ["**Factory run log**", "", "| step | detail | cost |", "|---|---|---|"]
+    out = [f"**Assembly Line used ${total():.2f} of Claude usage**", ""]
+    out += ["| step | detail | cost |", "|---|---|---|"]
     for r in rows():
         if r["type"] == "agent":
             out.append(f"| agent: {r['stage']} | | ${r['cost']:.2f} |")
