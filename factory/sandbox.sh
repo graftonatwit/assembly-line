@@ -15,5 +15,5 @@ exec sudo setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
   --ro-bind "$CHECK" /tmp/al-check.sh \
   --unshare-pid --unshare-net --unshare-ipc --die-with-parent --new-session \
   --chdir "$repo" -- \
-  env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" HOME=/tmp LANG=C.UTF-8 CI=true \
+  env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" HOME=/tmp LANG=C.UTF-8 CI=true PYTHONDONTWRITEBYTECODE=1 \
   bash /tmp/al-check.sh

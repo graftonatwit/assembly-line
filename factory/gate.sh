@@ -30,7 +30,7 @@ ci_gate() {  # the repo's check command here, then its own CI if it has any
   CI=green
   if ! bash "$AL/factory/sandbox.sh" > "$FB" 2>&1; then CI=red; tail -n 80 "$FB" > "$FB.t"; mv "$FB.t" "$FB"; return; fi
   : > "$FB"
-  sleep 20
+  sleep "${CI_WAIT:-20}"  # let the repo's own CI register
   [ "$(gh pr checks "$B" --json name --jq length 2>/dev/null || echo 0)" = 0 ] && return
   if ! gh pr checks "$B" --watch --interval 10; then
     CI=red
