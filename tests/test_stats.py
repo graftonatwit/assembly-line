@@ -1,6 +1,6 @@
 import unittest
 
-from app.stats import mean, median, mode, stdev, variance
+from app.stats import mean, median, mode, spread, stdev, variance
 
 DATA = [2, 4, 4, 4, 5, 5, 7, 9]
 
@@ -35,8 +35,21 @@ class TestStats(unittest.TestCase):
         self.assertEqual(variance([3]), 0)
         self.assertEqual(stdev([3]), 0)
 
+    def test_spread(self):
+        self.assertEqual(spread(DATA), 1.5)
+        # Skewed data: deviating from the mean would give 3, not 2.
+        self.assertEqual(spread([1, 1, 1, 9]), 2)
+
+    def test_spread_single_item(self):
+        self.assertEqual(spread([3]), 0)
+
+    def test_spread_no_mutation(self):
+        data = [3, 1, 2]
+        spread(data)
+        self.assertEqual(data, [3, 1, 2])
+
     def test_empty(self):
-        for f in (mean, median, mode, variance, stdev):
+        for f in (mean, median, mode, variance, stdev, spread):
             with self.assertRaises(ValueError) as ctx:
                 f([])
             self.assertEqual(str(ctx.exception), "empty")
