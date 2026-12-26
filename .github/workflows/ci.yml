@@ -15,3 +15,5 @@ jobs:
       - run: pip install ruff
       - run: ruff check .
       - run: python -m unittest discover -s tests -t .
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - run: bash tests/sandbox_check.sh

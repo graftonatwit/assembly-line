@@ -46,6 +46,9 @@ jobs:
       AL_FORBIDDEN: ${{ inputs.forbidden }}
       AL_SENSITIVE: ${{ inputs.sensitive }}
       PYTHONDONTWRITEBYTECODE: "1"
+      # Pipeline code uses the system Python and never imports from the repo being worked on.
+      PY: /usr/bin/python3
+      PYTHONSAFEPATH: "1"
     steps:
       - name: Only collaborators can trigger
         run: |
@@ -69,6 +72,8 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
+          persist-credentials: false  # keeps the token out of .git/config, which agents can read
+      - run: gh auth setup-git  # git gets the token from GH_TOKEN when it needs it
       - name: Get Assembly Line
         env:
           REF: ${{ inputs.ref }}
@@ -102,8 +107,10 @@ jobs:
           elif [ -f package.json ]; then npm install
           fi
           pip install pytest ruff
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
           npm i -g @anthropic-ai/claude-code
           git config user.name "assembly-line" && git config user.email "assembly-line@users.noreply.github.com"
+          git config core.hooksPath /dev/null  # no hook runs on our commits
 
       - name: Spec agent and gate
         env:
@@ -112,7 +119,7 @@ jobs:
           if [ "$LABEL" = spec-ok ]; then
             # human approved the spec: latest spec comment plus their answers, skip the gate
             gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$N/comments" --jq '.[]' > "$RUNNER_TEMP/comments.jsonl"
-            python -m factory.answers "$RUNNER_TEMP/comments.jsonl" "$GITHUB_REPOSITORY" "$BOT" > spec.md
+            "$PY" -m factory.answers "$RUNNER_TEMP/comments.jsonl" "$GITHUB_REPOSITORY" "$BOT" > spec.md
           else
             gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
             source "$AL/factory/agent.sh"
@@ -121,9 +128,9 @@ jobs:
             { echo "<!-- factory-spec -->"; cat spec.md; } > spec-comment.md
             gh issue comment "$N" --body-file spec-comment.md
             rm -f spec-comment.md
-            ACTION=$(python -m factory.cli spec --spec spec.md --cost "$(python -m factory.cost total)")
-            kind=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["kind"])')
-            reason=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
+            ACTION=$("$PY" -m factory.cli spec --spec spec.md --cost "$("$PY" -m factory.cost total)")
+            kind=$(echo "$ACTION" | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["kind"])')
+            reason=$(echo "$ACTION" | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
             if [ "$kind" != build ]; then
               gh issue edit "$N" --add-label needs-human
               gh issue comment "$N" --body "Needs human: $reason. Review the spec above, reply in a comment with any answers or changes, then add the \`spec-ok\` label to continue."
@@ -135,10 +142,10 @@ jobs:
         if: env.PAUSED != '1'
         run: |
           git checkout -b "factory/issue-$N"
+          cp spec.md "$RUNNER_TEMP/spec.md"  # saved before any builder-written code runs
           source "$AL/factory/agent.sh"
-          agent build "You are the builder agent. Implement spec.md in this repo, with tests. Run: bash $CHECK until it passes. Do not touch .github, factory/, or dependency files." \
-            --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(bash $CHECK:*)"
-          cp spec.md "$RUNNER_TEMP/spec.md"
+          agent build "You are the builder agent. Implement spec.md in this repo, with tests. Run: bash $AL/factory/sandbox.sh until it passes. Do not touch .github, factory/, or dependency files." \
+            --permission-mode acceptEdits --allowedTools "Bash(bash $AL/factory/sandbox.sh)"
           rm -f issue.md spec.md
           git add -A && git commit -m "Assembly Line: implement #$N" && git push -u origin "factory/issue-$N"
           gh pr create --base "$BASE" --head "factory/issue-$N" --title "Assembly Line: #$N" --body "Closes #$N"
@@ -156,6 +163,6 @@ jobs:
       - name: Run log
         if: always()
         run: |
-          python -m factory.cost render > "$RUNNER_TEMP/log.md" || exit 0
+          "$PY" -m factory.cost render > "$RUNNER_TEMP/log.md" || exit 0
           cat "$RUNNER_TEMP/log.md" >> "$GITHUB_STEP_SUMMARY"
           gh issue comment "$N" --body-file "$RUNNER_TEMP/log.md"

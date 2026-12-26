@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gate loop: CI -> reviewer -> approver, with builder retries. Policy lives in factory/decide.py.
 # Needs env: N (issue number), GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, RUNNER_TEMP, AL (Assembly Line checkout),
-# CHECK (script with the repo's check command), BASE (default branch), AUTOMERGE (true|false).
+# PY (system python), CHECK (script with the repo's check command), BASE (default branch), AUTOMERGE (true|false).
 set -uo pipefail
 source "$AL/factory/agent.sh"
 B="factory/issue-$N"
@@ -9,7 +9,7 @@ FB="$RUNNER_TEMP/feedback.md"   # last failure output or review, shown to builde
 r=0
 m=0
 
-field() { python -c "import json,sys;print(json.load(sys.stdin)['$1'])" <<<"$ACTION"; }
+field() { "$PY" -c "import json,sys;print(json.load(sys.stdin)['$1'])" <<<"$ACTION"; }
 
 escalate() {  # $1 reason; last failure from $FB is attached
   gh issue edit "$N" --add-label needs-human
@@ -28,7 +28,7 @@ focus() {
 
 ci_gate() {  # the repo's check command here, then its own CI if it has any
   CI=green
-  if ! bash "$CHECK" > "$FB" 2>&1; then CI=red; tail -n 80 "$FB" > "$FB.t"; mv "$FB.t" "$FB"; return; fi
+  if ! bash "$AL/factory/sandbox.sh" > "$FB" 2>&1; then CI=red; tail -n 80 "$FB" > "$FB.t"; mv "$FB.t" "$FB"; return; fi
   : > "$FB"
   sleep 20
   [ "$(gh pr checks "$B" --json name --jq length 2>/dev/null || echo 0)" = 0 ] && return
@@ -40,29 +40,30 @@ ci_gate() {  # the repo's check command here, then its own CI if it has any
 }
 
 fix() {  # builder retry, feedback in $FB
+  rm -f spec.md feedback.md  # never write through a link left in the repo
   cp "$RUNNER_TEMP/spec.md" spec.md; cp "$FB" feedback.md
-  agent "retry-$r" "You are the builder agent. Your last attempt on this branch was rejected. Read feedback.md (CI failure output or reviewer comments) and spec.md, then fix the code and tests. Run: bash $CHECK until it passes. Do not touch .github, factory/, or dependency files." \
-    --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(bash $CHECK:*)"
+  agent "retry-$r" "You are the builder agent. Your last attempt on this branch was rejected. Read feedback.md (CI failure output or reviewer comments) and spec.md, then fix the code and tests. Run: bash $AL/factory/sandbox.sh until it passes. Do not touch .github, factory/, or dependency files." \
+    --permission-mode acceptEdits --allowedTools "Bash(bash $AL/factory/sandbox.sh)"
   rm -f spec.md feedback.md
   git add -A && git commit -m "Assembly Line: retry $r for #$N" && git push
 }
 
 while true; do
   ci_gate
-  ACTION=$(python -m factory.cli ci --ci "$CI" --retries "$r" --cost "$(python -m factory.cost total)"); kind=$(field kind)
+  ACTION=$("$PY" -m factory.cli ci --ci "$CI" --retries "$r" --cost "$("$PY" -m factory.cost total)"); kind=$(field kind)
   if [ "$kind" = review ]; then
-    roles=$(python -c "import json,sys;print(' '.join(json.load(sys.stdin)['roles']))" <<<"$ACTION")
+    roles=$("$PY" -c "import json,sys;print(' '.join(json.load(sys.stdin)['roles']))" <<<"$ACTION")
     args=(); : > "$FB"
     for role in $roles; do
       out="$RUNNER_TEMP/review-$role.md"
-      { echo "# Approved spec"; cat "$RUNNER_TEMP/spec.md"; echo; echo "# Diff"; git diff "origin/$BASE...HEAD"; } | agent "review-$role" "You are the $role reviewer for this change. The approved spec and the diff are on stdin. Check the diff against the spec and the issue (gh issue view $N); where they differ, the spec's maintainer answers win. Focus on: $(focus "$role"). Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
-        --disallowedTools "Edit,Write" --allowedTools "Bash(gh issue view:*)" > "$out"
+      { echo "# Issue"; gh issue view "$N" --json title,body --jq '.title + "\n\n" + .body'; echo; echo "# Approved spec"; cat "$RUNNER_TEMP/spec.md"; echo; echo "# Diff"; git diff "origin/$BASE...HEAD"; } | agent "review-$role" "You are the $role reviewer for this change. The issue, the approved spec and the diff are on stdin. Check the diff against the spec and the issue; where they differ, the spec's maintainer answers win. Focus on: $(focus "$role"). Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
+        --disallowedTools "Edit,Write,Bash" > "$out"
       { echo "**Reviewer: $role**"; echo; cat "$out"; } > "$out.comment"
       gh pr comment "$B" --body-file "$out.comment"
       cat "$out.comment" >> "$FB"; echo >> "$FB"
       args+=(--verdict "$(tail -n1 "$out" | tr -d '\r' | sed 's/VERDICT: *//')")
     done
-    ACTION=$(python -m factory.cli review --ci "$CI" "${args[@]}" --retries "$r" --cost "$(python -m factory.cost total)"); kind=$(field kind)
+    ACTION=$("$PY" -m factory.cli review --ci "$CI" "${args[@]}" --retries "$r" --cost "$("$PY" -m factory.cost total)"); kind=$(field kind)
   fi
   case "$kind" in
     merge)
