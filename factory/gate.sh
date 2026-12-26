@@ -55,7 +55,7 @@ while true; do
     args=(); : > "$FB"
     for role in $roles; do
       out="$RUNNER_TEMP/review-$role.md"
-      git diff "origin/$BASE...HEAD" | agent "review-$role" "You are the $role reviewer for this change. The diff is on stdin. Check it against the issue: gh issue view $N. Focus on: $(focus "$role"). Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
+      { echo "# Approved spec"; cat "$RUNNER_TEMP/spec.md"; echo; echo "# Diff"; git diff "origin/$BASE...HEAD"; } | agent "review-$role" "You are the $role reviewer for this change. The approved spec and the diff are on stdin. Check the diff against the spec and the issue (gh issue view $N); where they differ, the spec's maintainer answers win. Focus on: $(focus "$role"). Reply with a short review; last line exactly 'VERDICT: approve' or 'VERDICT: reject'." \
         --disallowedTools "Edit,Write" --allowedTools "Bash(gh issue view:*)" > "$out"
       { echo "**Reviewer: $role**"; echo; cat "$out"; } > "$out.comment"
       gh pr comment "$B" --body-file "$out.comment"
