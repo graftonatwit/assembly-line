@@ -43,3 +43,9 @@ def variance(values):
 def stdev(values):
     """Return the population standard deviation of a non-empty list."""
     return math.sqrt(variance(values))
+
+
+def spread(values):
+    """Return the mean absolute deviation from the median of a non-empty list."""
+    m = median(values)
+    return sum(abs(v - m) for v in values) / len(values)
