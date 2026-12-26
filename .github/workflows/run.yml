@@ -106,10 +106,13 @@ jobs:
           git config user.name "assembly-line" && git config user.email "assembly-line@users.noreply.github.com"
 
       - name: Spec agent and gate
+        env:
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
         run: |
           if [ "$LABEL" = spec-ok ]; then
-            # human approved the spec: reuse the latest spec comment, skip the gate
-            gh issue view "$N" --json comments --jq '[.comments[] | select(.body | startswith("<!-- factory-spec -->"))] | last | .body' > spec.md
+            # human approved the spec: latest spec comment plus their answers, skip the gate
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$N/comments" --jq '.[]' > "$RUNNER_TEMP/comments.jsonl"
+            python -m factory.answers "$RUNNER_TEMP/comments.jsonl" "$GITHUB_REPOSITORY" "$BOT" > spec.md
           else
             gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' > issue.md
             source "$AL/factory/agent.sh"
@@ -123,7 +126,7 @@ jobs:
             reason=$(echo "$ACTION" | python -c 'import json,sys;print(json.load(sys.stdin)["reason"])')
             if [ "$kind" != build ]; then
               gh issue edit "$N" --add-label needs-human
-              gh issue comment "$N" --body "Needs human: $reason. Review the spec above, then add the \`spec-ok\` label to continue."
+              gh issue comment "$N" --body "Needs human: $reason. Review the spec above, reply in a comment with any answers or changes, then add the \`spec-ok\` label to continue."
               echo "PAUSED=1" >> "$GITHUB_ENV"
             fi
           fi
