@@ -11,6 +11,7 @@ exec sudo bwrap \
   --bind "$repo" "$repo" --ro-bind "$repo/.git" "$repo/.git" \
   --ro-bind "$CHECK" /tmp/al-check.sh \
   --unshare-pid --unshare-net --unshare-ipc --die-with-parent --new-session \
+  --cap-add CAP_SETUID --cap-add CAP_SETGID \
   --chdir "$repo" -- \
   setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
   env -i PATH="$PATH" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" HOME=/tmp LANG=C.UTF-8 CI=true \
