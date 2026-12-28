@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stand-in for the gh CLI during evals: serves the task's issue and does nothing on GitHub.
+case "$1 $2" in
+  "issue view") cat "$EVAL_ISSUE" ;;
+  "pr checks") echo 0 ;;
+esac
