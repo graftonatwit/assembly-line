@@ -49,14 +49,16 @@ def run_task(task, work, al=ROOT, out=None):
     shutil.copy(task / "issue.md", repo / "issue.md")
     sh(SOURCE + "spec_agent > spec.md")
     sh('"$PY" -m factory.cli spec --spec spec.md --cost "$("$PY" -m factory.cost total)"')
-    outcome, built = decision(tmp), False
-    if outcome == "build":
+    kind, reason = decision(tmp)
+    built = False
+    if kind == "build":
         built = sh(SOURCE + "build_stage") == 0
         if built:
             sh('bash "$AL/factory/gate.sh"')
-            outcome = "approved" if decision(tmp) == "merge" else "needs human"
+            kind, reason = decision(tmp)
+            outcome = "approved" if kind == "merge" else "needs human"
         else:
-            outcome = "build failed"
+            outcome, reason = "build failed", ""
     else:
         outcome = "paused at spec"
 
@@ -65,7 +67,8 @@ def run_task(task, work, al=ROOT, out=None):
         shutil.copy(task / "hidden_test.py", repo / "hidden_test.py")
         (tmp / "hidden.sh").write_text("python -m unittest hidden_test\n")
         passed = sh('bash "$AL/factory/sandbox.sh"', CHECK=str(tmp / "hidden.sh")) == 0
-    return {"task": task.name, "passed": passed, "outcome": outcome, "cost": cost(tmp)}
+    return {"task": task.name, "passed": passed, "outcome": outcome, "reason": reason,
+            "cost": cost(tmp)}
 
 
 def rows(tmp):
@@ -74,8 +77,9 @@ def rows(tmp):
 
 
 def decision(tmp):
-    """The policy's latest decision, as logged by factory.cli."""
-    return next((r["kind"] for r in reversed(rows(tmp)) if r["type"] == "decide"), "")
+    """The policy's latest decision and its reason, as logged by factory.cli."""
+    return next(((r["kind"], r["reason"]) for r in reversed(rows(tmp)) if r["type"] == "decide"),
+                ("", ""))
 
 
 def cost(tmp):
@@ -87,7 +91,8 @@ def report(results):
            "|---|---|---|---|"]
     for r in results:
         verdict = "pass" if r["passed"] else "FAIL"
-        out.append(f"| {r['task']} | {verdict} | {r['outcome']} | ${r['cost']:.2f} |")
+        said = f"{r['outcome']}: {r['reason']}" if r["reason"] else r["outcome"]
+        out.append(f"| {r['task']} | {verdict} | {said} | ${r['cost']:.2f} |")
     passed = sum(r["passed"] for r in results)
     bad = sum(r["outcome"] == "approved" and not r["passed"] for r in results)
     out += ["", f"Passed {passed}/{len(results)}, total ${sum(r['cost'] for r in results):.2f}, "

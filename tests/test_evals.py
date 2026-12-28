@@ -64,6 +64,13 @@ class TestRun(unittest.TestCase):
         self.assertEqual((row["passed"], row["outcome"]), (True, "approved"))
         self.assertAlmostEqual(row["cost"], 0.03)
 
+    def test_report_says_why_a_human_is_needed(self):
+        with tempfile.TemporaryDirectory() as big:
+            shutil.copytree(TASKS / "intervals" / "solution", big, dirs_exist_ok=True)
+            Path(big, "app", "extra.py").write_text("x = 1\n" * 60)
+            row = self.run_with(big)
+        self.assertIn("needs human: medium risk requires human approval", report([row]))
+
     def test_approved_but_wrong_is_counted(self):
         with tempfile.TemporaryDirectory() as wrong:
             Path(wrong, "app").mkdir()
